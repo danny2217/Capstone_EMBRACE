@@ -298,6 +298,15 @@ fun AppInfoSection() {
                 VestLink.Disconnected -> "연결 안 됨"
             })
             InfoLine("서버", if (AppConfig.SERVER_URL.isNotBlank() && AppConfig.API_KEY.isNotBlank()) "설정됨" else "설정 안 됨")
+            val sync by ServerSync.info.collectAsState()
+            val nowMs by produceState(System.currentTimeMillis()) { while (true) { kotlinx.coroutines.delay(1000); value = System.currentTimeMillis() } }
+            InfoLine("자녀 번호", sync.childId.ifEmpty { "-" })   // 자녀 폰·보호자 폰에서 같아야 연동됨
+            InfoLine("동기화", when {
+                sync.lastOkAt == 0L && sync.lastFailAt == 0L -> "아직 안 함"
+                sync.lastOkAt >= sync.lastFailAt -> "${(nowMs - sync.lastOkAt) / 1000}초 전 성공"
+                else -> "실패 (${(nowMs - sync.lastFailAt) / 1000}초 전)"
+            })
+            sync.note?.let { Text(it, fontSize = 11.sp, color = SosRed) }
         }
     }
 
@@ -387,6 +396,15 @@ fun DevToolsSection(onClose: () -> Unit) {
                 Text("조끼 상태: ${v.stateName} (${v.inStateSec}초째)", fontSize = 12.sp)
                 Text("에어펌프: ${if (v.pump) "켜짐" else "꺼짐"}   ·   솔레노이드 밸브: ${if (v.valveOpen) "열림" else "닫힘"}", fontSize = 12.sp)
                 Text(if (v.armed) "실제 구동 모드" else "연습 모드 (펌프·밸브가 실제로 움직이지 않음)", fontSize = 11.sp, color = IconGray)
+                // 진단: 조끼 펌웨어 버전 추정 + 명령 통로 + 마지막 전송 결과
+                val hasCmd by VestConnection.hasCmd.collectAsState()
+                val lastCmd by VestConnection.lastCmd.collectAsState()
+                Text(
+                    "진단 · 명령 통로 ${if (hasCmd) "있음" else "없음(명령 불가)"}" +
+                        (if (!v.armed) " · 조끼에 예전 펌웨어(연습 모드)가 올라가 있을 수 있어요" else "") +
+                        (lastCmd?.let { " · 마지막 명령: $it" } ?: ""),
+                    fontSize = 10.sp, color = IconGray
+                )
             }
 
             // 수동 가압 / 배기
