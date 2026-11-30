@@ -13,6 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,6 +38,20 @@ object ServerSync {
     private var runningFor: String? = null
     private var appCtx: Context? = null
 
+    // 화면 진단용: 지금 어떤 번호(child_id)로 동기화 중이고, 서버와 마지막으로 언제 주고받았는지
+    data class SyncInfo(
+        val role: String = "",
+        val childId: String = "",
+        val lastOkAt: Long = 0L,     // 서버와 마지막으로 성공한 시각
+        val lastFailAt: Long = 0L,   // 마지막으로 실패한 시각
+        val note: String? = null     // 문제가 있으면 한 줄 설명
+    )
+    private val _info = MutableStateFlow(SyncInfo())
+    val info: StateFlow<SyncInfo> = _info.asStateFlow()
+
+    private fun ok(note: String? = null) { _info.value = _info.value.copy(lastOkAt = System.currentTimeMillis(), note = note) }
+    private fun fail(note: String) { _info.value = _info.value.copy(lastFailAt = System.currentTimeMillis(), note = note) }
+
     // 로그인 정보가 바뀔 때마다 호출 (MainActivity). 같은 사람이면 아무 일도 안 함
     fun onProfile(ctx: Context, p: UserProfile?) {
         appCtx = ctx.applicationContext
@@ -42,9 +59,14 @@ object ServerSync {
         if (key == runningFor) return
         job?.cancel()
         runningFor = key
-        if (p == null || !ServerApi.configured) return
+        if (p == null) { _info.value = SyncInfo(); return }
         val childId = childIdOf(p)
-        if (childId.isEmpty()) return
+        _info.value = SyncInfo(role = p.role, childId = childId)
+        if (!ServerApi.configured) { fail("서버 주소·키가 없는 앱이에요 (빌드한 PC의 local.properties 확인)"); return }
+        if (childId.isEmpty()) {
+            fail(if (p.role == "child") "내 전화번호가 없어요 (프로필 수정에서 입력)" else "자녀 전화번호가 없어요 (프로필에 자녀 번호 필요)")
+            return
+        }
         job = scope.launch { if (p.role == "child") childLoop(childId) else guardianLoop(childId) }
     }
 
@@ -73,13 +95,15 @@ object ServerSync {
             val count = VestConnection.statusCount.value
             val vest = s.vest
             if (vest != null && count != lastStatusCount) {
-                if (ServerApi.postVestStatus(childId, vest, now)) lastStatusCount = count
+                if (ServerApi.postVestStatus(childId, vest, now)) { lastStatusCount = count; ok() }
+                else fail("서버로 조끼 상태를 못 올렸어요 (인터넷·서버 확인)")
             }
 
             // 워치 심박
             val hr = s.watchHr
             if (hr != null && hr.receivedAt > lastHrAt) {
-                if (ServerApi.postHeart(childId, hr.bpm, hr.valid, "watch", hr.receivedAt)) lastHrAt = hr.receivedAt
+                if (ServerApi.postHeart(childId, hr.bpm, hr.valid, "watch", hr.receivedAt)) { lastHrAt = hr.receivedAt; ok() }
+                else fail("서버로 심박을 못 올렸어요 (인터넷·서버 확인)")
             }
 
             // 위치 (아동 폰 자신의 GPS — ChildLocationTracker). 권한을 나중에 허용했으면 여기서 켜진다
@@ -120,9 +144,17 @@ object ServerSync {
         var lastAlertId = -1L // -1 = 아직 처음: 예전 알림은 목록에만 넣고 푸시는 하지 않음
         while (scope.isActive) {
             val sum = ServerApi.getSummary(childId)
+            if (sum == null) fail("서버에 연결하지 못했어요 (인터넷·서버 주소·키 확인)")
             if (sum != null) {
                 val now = System.currentTimeMillis()
                 fun fresh(key: String) = sum.optJSONObject(key)?.takeIf { it.optDouble("age_sec", 1e9) <= STALE_SEC }
+                val anyData = sum.optJSONObject("vest") != null || sum.optJSONObject("heart") != null || sum.optJSONObject("location") != null
+                val anyFresh = fresh("vest") != null || fresh("heart") != null
+                ok(when {
+                    !anyData -> "서버에 이 자녀 번호로 올라온 값이 하나도 없어요. 자녀 계정의 전화번호와 보호자가 가입 때 적은 자녀 번호가 같은지 확인해 주세요."
+                    !anyFresh -> "자녀 폰에서 15초 넘게 새 값이 안 와요 (자녀 폰 앱·인터넷·조끼 연결 확인)"
+                    else -> null
+                })
                 fun receivedAt(o: org.json.JSONObject) = now - (o.optDouble("age_sec", 0.0) * 1000).toLong()
 
                 SensorRepository.setVestFromServer(fresh("vest")?.let { ServerApi.vestFromJson(it) })
