@@ -553,6 +553,14 @@ fun DeviceTab() {
             "보호자 폰은 조끼·워치에 직접 연결하지 않아요. 자녀 폰(자녀 계정으로 로그인)이 조끼와 워치를 연결하고 서버로 올린 값을 여기서 봐요.",
             fontSize = 11.sp, color = IconGray, modifier = Modifier.padding(horizontal = 8.dp)
         )
+        // 연동 진단: 어떤 자녀 번호로 받고 있는지 + 문제가 있으면 이유
+        val sync by ServerSync.info.collectAsState()
+        Spacer(Modifier.height(8.dp))
+        Text("연동 중인 자녀 번호: ${sync.childId.ifEmpty { "없음" }}", fontSize = 11.sp, color = IconGray,
+             modifier = Modifier.padding(horizontal = 8.dp))
+        sync.note?.let {
+            Text(it, fontSize = 11.sp, color = SosRed, modifier = Modifier.padding(horizontal = 8.dp))
+        }
     }
 }
 
