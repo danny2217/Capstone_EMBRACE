@@ -76,6 +76,11 @@ object VestConnection {
     private var cmdChar: BluetoothGattCharacteristic? = null
     private var waveChar: BluetoothGattCharacteristic? = null // STATUS 알림을 켠 다음에 이어서 켠다
     private val _hasWave = MutableStateFlow(false) // 연결된 조끼 펌웨어가 호흡 파형을 지원하는지
+    // 개발자 도구 진단용: 명령 통로(CMD)가 있는지, 마지막 명령이 블루투스로 실제 나갔는지
+    private val _hasCmd = MutableStateFlow(false)
+    val hasCmd: StateFlow<Boolean> = _hasCmd.asStateFlow()
+    private val _lastCmd = MutableStateFlow<String?>(null)
+    val lastCmd: StateFlow<String?> = _lastCmd.asStateFlow()
     val hasWave: StateFlow<Boolean> = _hasWave.asStateFlow()
     private var seq = 0
     private var appCtx: Context? = null   // 푸시 알림용
@@ -149,7 +154,11 @@ object VestConnection {
     private fun trySend(g: BluetoothGatt, ch: BluetoothGattCharacteristic, c: Char, tries: Int) {
         if (gatt !== g || _link.value != VestLink.Connected) return
         val ok = write(g, ch, byteArrayOf(c.code.toByte()), preferNoResponse = false)
-        if (!ok && tries > 1) handler.postDelayed({ trySend(g, ch, c, tries - 1) }, 150)
+        when {
+            ok -> _lastCmd.value = "'$c' 블루투스 전송 성공"
+            tries > 1 -> handler.postDelayed({ trySend(g, ch, c, tries - 1) }, 150)
+            else -> _lastCmd.value = "'$c' 블루투스 전송 실패 (조끼가 바쁨)"
+        }
     }
 
     // ── 내부 처리 ──
@@ -186,6 +195,8 @@ object VestConnection {
             }
             hrChar = hr
             cmdChar = service.getCharacteristic(CMD) // 배기 명령을 지원하는 펌웨어에만 있음
+            _hasCmd.value = cmdChar != null
+            _lastCmd.value = null
             _statusCount.value = 0
             _lastStatus.value = null
             _link.value = VestLink.Connected
@@ -273,6 +284,7 @@ object VestConnection {
             gatt = null
             hrChar = null
             cmdChar = null
+            _hasCmd.value = false
             waveChar = null
             _hasWave.value = false
             BreathWave.clear()
