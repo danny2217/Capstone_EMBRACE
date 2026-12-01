@@ -253,6 +253,7 @@ fun VitalLine(iconRes: Int, label: String, value: String, unit: String) {
 //   (0.08~0.7 Hz 대역통과, BreathWave.kt)로 걸러서 최근 20 초를 그린다. 위로 올라가면 들숨, 내려가면 날숨.
 //   ⚠ 조끼 펌웨어가 호흡 파형(WAVE 특성 e3b70005)을 보내야 그려진다. 안 보내면 이유를 글로 보여 준다.
 const val BREATH_WAVE_SEC = 20
+const val BREATH_CHART_MS = 120_000L   // 보호자 화면: 최근 2 분 호흡수
 
 @Composable
 fun BreathChart() {
@@ -264,10 +265,15 @@ fun BreathChart() {
         while (true) withFrameMillis { value = System.currentTimeMillis() }
     }
     val live = wave.ys.size >= 2 && now - wave.lastAt < 2_000
+    // 보호자 폰은 조끼와 직접 연결하지 않아 파형이 없다 → 서버에서 받은 호흡수(회/분)를 최근 2 분 동안 이어서 보여 준다
+    val isGuardian = AuthRepository.profile.collectAsState().value?.role.let { it != null && it != "child" }
+    val ratePts = SensorRepository.state.collectAsState().value.breathHistory.filter { now - it.t <= BREATH_CHART_MS }
 
     Column {
         Box(Modifier.fillMaxWidth().height(115.dp), contentAlignment = Alignment.Center) {
             when {
+                isGuardian && ratePts.size >= 2 -> BreathRateCanvas(ratePts, now)
+                isGuardian -> Text("자녀 폰에서 호흡 값이 오면 그래프가 나와요", fontSize = 13.sp, color = TextCharcoal)
                 live -> BreathWaveCanvas(wave, now)
                 link != VestLink.Connected -> Text("조끼를 연결하면 호흡 그래프가 나와요", fontSize = 13.sp, color = TextCharcoal)
                 !hasWaveChar -> Text("조끼 펌웨어가 호흡 파형을 보내지 않아요\n(펌웨어에 파형 전송 기능 추가 필요)",
@@ -277,7 +283,8 @@ fun BreathChart() {
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf("20초 전", "15초", "10초", "5초", "지금").forEach { Text(it, fontSize = 10.sp, color = TextCharcoal) }
+            (if (isGuardian) listOf("2분 전", "1분 30초", "1분", "30초", "지금") else listOf("20초 전", "15초", "10초", "5초", "지금"))
+                .forEach { Text(it, fontSize = 10.sp, color = TextCharcoal) }
         }
     }
 }
@@ -342,6 +349,31 @@ private fun BreathWaveCanvas(wave: BreathWave.Snapshot, now: Long) {
             drawPath(fill, Brush.verticalGradient(listOf(ChartLine.copy(alpha = 0.40f), Color.Transparent)))
             drawPath(line, ChartLine, style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
+    }
+}
+
+// 보호자 화면용: 호흡수(회/분) 변화 (최근 2 분)
+@Composable
+private fun BreathRateCanvas(pts: List<BreathPoint>, now: Long) {
+    val maxRate = maxOf(30f, kotlin.math.ceil(pts.maxOf { it.rate } / 10f) * 10f) // 30, 40, 50… 단위
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            fun x(t: Long) = w * (1f - (now - t).toFloat() / BREATH_CHART_MS)
+            fun y(r: Float) = h * (1f - (r / maxRate).coerceIn(0f, 1f))
+            val line = Path().apply {
+                moveTo(x(pts[0].t), y(pts[0].rate))
+                for (k in 1 until pts.size) {
+                    val x0 = x(pts[k - 1].t); val x1 = x(pts[k].t)
+                    cubicTo((x0 + x1) / 2, y(pts[k - 1].rate), (x0 + x1) / 2, y(pts[k].rate), x1, y(pts[k].rate))
+                }
+            }
+            val fill = Path().apply { addPath(line); lineTo(x(pts.last().t), h); lineTo(x(pts[0].t), h); close() }
+            drawPath(fill, Brush.verticalGradient(listOf(ChartLine.copy(alpha = 0.40f), Color.Transparent)))
+            drawPath(line, ChartLine, style = Stroke(width = 7f, cap = StrokeCap.Round))
+        }
+        Text("${maxRate.toInt()}회/분", fontSize = 10.sp, color = TextCharcoal, modifier = Modifier.align(Alignment.TopStart))
     }
 }
 
