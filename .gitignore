@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 압축 파일·OS 잡파일·편집기
+*.zip
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+build/
+
+# 실측 데이터는 커밋하지 않는다 (팀 합의 전까지). 모의 데이터(DEMO_*)만 커밋한다.
+#  - CSV: 실측 기록, JSON: 보정 결과, TXT: 통합 모니터 요약
+#  - 보고서용 그림(report_images/*.png)은 커밋해도 된다
+**/data/*.csv
+**/data/*.json
+**/data/*.txt
+!**/data/DEMO_*
+
+# Android
+watch-app/build/
+watch-app/app/build/
+watch-app/.gradle/
+watch-app/.idea/
+watch-app/.kotlin/
+watch-app/local.properties
+*.jks
+*.keystore
+embrace-app/build/
+embrace-app/app/build/
+embrace-app/.gradle/
+embrace-app/.idea/
+embrace-app/.kotlin/
+# 서버 주소·API 키가 들어간다 → 절대 커밋하지 않는다
+embrace-app/local.properties
+embrace-app/app/google-services.json
+
+# 서버(backend/): 키·DB 는 커밋하지 않는다 (backend/.gitignore 와 같은 규칙)
+*.pem
+backend/.env
+backend/data/
+*.db
