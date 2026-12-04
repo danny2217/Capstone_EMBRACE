@@ -7,6 +7,9 @@
 규격 설명: API.md
 """
 import os
+import threading
+import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -17,6 +20,9 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./embrace.db")
 API_KEY = os.getenv("API_KEY", "")
 COMMAND_TTL_SEC = 60  # 이보다 오래된 원격 배기 명령은 폰에 전달하지 않는다
+WAVE_FS = 25            # 호흡 파형 샘플 수 (초당) — 조끼 BLE WAVE 와 같음
+WAVE_KEEP = WAVE_FS * 30  # 아이마다 최근 30초만 메모리에 보관 (DB 에는 저장하지 않음)
+WAVE_MAX_POST = WAVE_FS * 20  # 한 번에 올릴 수 있는 최대 샘플 수
 
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 
@@ -173,6 +179,12 @@ class AlertIn(BaseModel):
     ts: int | None = None
 
 
+class WaveIn(BaseModel):
+    child_id: str = ChildId
+    # 조끼가 보낸 호흡 파형(필터 거친 값, mV) 중 지난 업로드 이후 새로 받은 것. null = 센서 이상 구간
+    ys: list[float | None] = Field(max_length=WAVE_MAX_POST)
+
+
 class CommandIn(BaseModel):
     child_id: str = ChildId
     action: str = Field(pattern="^exhaust$")  # 가압은 받지 않는다
@@ -220,7 +232,7 @@ def add(db: Session, item) -> dict:
     return {"id": item.id}
 
 
-app = FastAPI(title="EMBRACE API", version="2.0")
+app = FastAPI(title="EMBRACE API", version="2.1")
 auth = [Depends(check_key)]
 
 
@@ -325,6 +337,53 @@ def summary(child_id: str, db: Session = Depends(get_db)):
         "location": row(loc) if loc else None,
         "last_alert_id": alert.id if alert else 0,
     }
+
+
+# ---------- 호흡 파형 (아동용 폰 -> 서버 -> 보호자 앱) ----------
+# 실시간 그래프용이라 DB 에 쌓지 않고 메모리에 아이별 최근 30초만 둔다 (서버를 다시 켜면 비워짐).
+# 샘플마다 서버가 1, 2, 3 … 번호(idx)를 붙인다. 보호자 앱은 마지막으로 받은 번호를 after 로 넘겨 새 것만 받는다.
+class WaveStore:
+    def __init__(self, keep: int = WAVE_KEEP):
+        self.keep = keep
+        self.lock = threading.Lock()
+        self.buf: dict[str, deque] = {}     # child_id -> 최근 값들
+        self.last_idx: dict[str, int] = {}  # child_id -> 마지막 샘플 번호
+        self.updated: dict[str, float] = {} # child_id -> 마지막으로 받은 시각 (time.monotonic)
+
+    def add(self, child_id: str, ys: list) -> int:
+        with self.lock:
+            q = self.buf.setdefault(child_id, deque(maxlen=self.keep))
+            q.extend(ys)
+            self.last_idx[child_id] = self.last_idx.get(child_id, 0) + len(ys)
+            self.updated[child_id] = time.monotonic()
+            return self.last_idx[child_id]
+
+    def get(self, child_id: str, after: int) -> dict:
+        with self.lock:
+            q = self.buf.get(child_id)
+            last = self.last_idx.get(child_id, 0)
+            if not q:
+                return {"fs": WAVE_FS, "last_idx": last, "ys": [], "age_sec": None}
+            first = last - len(q) + 1  # 남아 있는 가장 오래된 샘플 번호
+            # after 가 서버 번호보다 크면(서버가 다시 켜짐) 처음부터 준다
+            start = first if (after < first - 1 or after > last) else after + 1
+            ys = list(q)[start - first:]
+            age = round(time.monotonic() - self.updated[child_id], 1)
+            return {"fs": WAVE_FS, "last_idx": last, "ys": ys, "age_sec": age}
+
+
+waves = WaveStore()
+
+
+@app.post("/api/wave", dependencies=auth)
+def post_wave(body: WaveIn):
+    return {"last_idx": waves.add(body.child_id, body.ys)}
+
+
+@app.get("/api/wave", dependencies=auth)
+def get_wave(child_id: str, after: int = Query(default=0, ge=0)):
+    """보호자 앱이 0.5초마다 호출. after = 마지막으로 받은 샘플 번호 (처음엔 0 → 최근 30초 전부)."""
+    return waves.get(child_id, after)
 
 
 # ---------- 원격 배기 명령 (보호자 -> 서버 -> 아동용 폰 -> BLE CMD -> 조끼) ----------
