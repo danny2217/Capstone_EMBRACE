@@ -38,6 +38,7 @@ Capstone_EMBRACE/
 ├── compression-sensor/        압박 — visualizer.py, calibrate.py, calib_model.py
 │   (각 폴더: software/ · data/ · report_images/ · README.md)
 ├── data/  report_images/      통합 모니터(monitor_all) 기록
+├── backend/                   EC2 서버 (FastAPI + Docker). API 규격은 backend/API.md
 └── docs/
     ├── wiring.md              핀맵 · 회로 · 압박 신호 처리 체인과 증폭
     ├── sensor_specs.md        ZD10-100 사양 · 저항 실측 기록표 · 대체 센서

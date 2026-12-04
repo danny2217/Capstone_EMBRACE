@@ -37,3 +37,9 @@ embrace-app/.kotlin/
 # 서버 주소·API 키가 들어간다 → 절대 커밋하지 않는다
 embrace-app/local.properties
 embrace-app/app/google-services.json
+
+# 서버(backend/): 키·DB 는 커밋하지 않는다 (backend/.gitignore 와 같은 규칙)
+*.pem
+backend/.env
+backend/data/
+*.db
