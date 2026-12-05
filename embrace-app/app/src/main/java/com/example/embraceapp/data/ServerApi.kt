@@ -79,7 +79,25 @@ object ServerApi {
         return try { JSONObject(text).optString("action") == "exhaust" } catch (e: Exception) { false }
     }
 
+    // 호흡 파형 업로드 (조끼 WAVE 의 필터 거친 값, 25 Hz). NaN(센서 이상) 은 null 로
+    fun postWave(childId: String, ys: FloatArray): Boolean {
+        val arr = JSONArray()
+        for (y in ys) if (y.isNaN() || y.isInfinite()) arr.put(JSONObject.NULL) else arr.put(Math.round(y * 10) / 10.0)
+        return request("POST", "/api/wave", JSONObject().put("child_id", childId).put("ys", arr)) != null
+    }
+
     // ── 보호자 앱 ← 서버 ──
+    // 호흡 파형: after(마지막으로 받은 번호) 뒤의 새 샘플. 서버에 기능이 없거나 실패하면 null
+    class WaveChunk(val lastIdx: Long, val ys: FloatArray, val ageSec: Double?)
+
+    fun getWave(childId: String, after: Long): WaveChunk? {
+        val o = request("GET", "/api/wave?child_id=${q(childId)}&after=$after")
+            ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        val a = o.optJSONArray("ys") ?: JSONArray()
+        val ys = FloatArray(a.length()) { if (a.isNull(it)) Float.NaN else a.optDouble(it).toFloat() }
+        return WaveChunk(o.optLong("last_idx"), ys, if (o.isNull("age_sec")) null else o.optDouble("age_sec"))
+    }
+
     fun requestExhaust(childId: String): Boolean = request(
         "POST", "/api/command", JSONObject().put("child_id", childId).put("action", "exhaust")
     ) != null

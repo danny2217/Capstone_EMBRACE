@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 // 로그인한 사람의 역할(role)에 따라 둘 중 하나만 돈다.
 //  · 자녀(child) 폰 : 조끼 상태·워치 심박·폰 GPS 위치·알림을 서버로 올리고, 보호자의 원격 배기 명령을 받아 조끼로 전달
 //  · 보호자(guardian) 폰 : 서버에서 자녀의 최신 값과 새 알림을 받아 화면에 반영
+//  · 호흡 파형(실시간 그래프)은 WaveRelay 가 따로 0.5 초마다 주고받는다
 //
 // 자녀 구분 키(child_id) = 자녀 전화번호의 숫자만 (예: "01012345678").
 //  - 자녀 폰은 자기 phone, 보호자 폰은 가입 때 적은 partnerPhone 을 쓰므로 양쪽이 자동으로 같은 값이 된다.
@@ -67,7 +68,11 @@ object ServerSync {
             fail(if (p.role == "child") "내 전화번호가 없어요 (프로필 수정에서 입력)" else "자녀 전화번호가 없어요 (프로필에 자녀 번호 필요)")
             return
         }
-        job = scope.launch { if (p.role == "child") childLoop(childId) else guardianLoop(childId) }
+        job = scope.launch {
+            // 호흡 파형은 0.5 초마다 따로 주고받는다 (WaveRelay). job 을 취소하면 같이 멈춘다
+            if (p.role == "child") { launch { WaveRelay.upload(childId) }; childLoop(childId) }
+            else { launch { WaveRelay.download(childId) }; guardianLoop(childId) }
+        }
     }
 
     fun childIdOf(p: UserProfile): String =

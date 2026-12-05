@@ -30,6 +30,7 @@ object BreathWave {
     private val buf = FloatArray(KEEP) { Float.NaN }
     private var head = 0
     private var count = 0
+    private var totalCount = 0L   // 지금까지 받은 샘플 총개수 (clear 해도 줄지 않음 — 서버 업로드 위치 기억용)
     private var hp = Biquad.butter2(HP_HZ, FS, low = false)
     private var lp = Biquad.butter2(LP_HZ, FS, low = true)
 
@@ -51,11 +52,36 @@ object BreathWave {
             } else {
                 lp.update(hp.update(raw.toFloat()))
             }
-            buf[head] = y
-            head = (head + 1) % KEEP
-            if (count < KEEP) count++
+            append(y)
         }
         publish()
+    }
+
+    // 보호자 폰: 서버에서 받은 (이미 필터 거친) 값을 그대로 이어 붙임 → 같은 그래프로 그려짐
+    @Synchronized
+    fun pushSamples(ys: FloatArray) {
+        if (ys.isEmpty()) return
+        for (y in ys) append(y)
+        publish()
+    }
+
+    // 아동 폰 → 서버 업로드용: 지금까지 쌓인 샘플 총개수
+    @Synchronized
+    fun total(): Long = totalCount
+
+    // from(이전에 받은 총개수) 이후 새로 쌓인 샘플 (최대 max 개, 최신 것 우선). 반환: (지금 총개수, 값들)
+    @Synchronized
+    fun since(from: Long, max: Int): Pair<Long, FloatArray> {
+        val n = minOf(totalCount - from, count.toLong(), max.toLong()).coerceAtLeast(0L).toInt()
+        val out = FloatArray(n) { buf[(head - n + it + KEEP) % KEEP] }
+        return totalCount to out
+    }
+
+    private fun append(y: Float) {
+        buf[head] = y
+        head = (head + 1) % KEEP
+        if (count < KEEP) count++
+        totalCount++
     }
 
     @Synchronized

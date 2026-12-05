@@ -306,6 +306,13 @@ fun AppInfoSection() {
                 sync.lastOkAt >= sync.lastFailAt -> "${(nowMs - sync.lastOkAt) / 1000}초 전 성공"
                 else -> "실패 (${(nowMs - sync.lastFailAt) / 1000}초 전)"
             })
+            // 호흡 파형 서버 중계 (보호자 폰 실시간 그래프). 실패 = 서버에 /api/wave 가 아직 없거나 인터넷 문제
+            val waveOk by WaveRelay.serverOk.collectAsState()
+            InfoLine("호흡 파형 중계", when (waveOk) {
+                true -> "정상"
+                false -> "실패 (서버 업데이트 필요할 수 있음)"
+                null -> if (sync.role == "child") "조끼 파형 기다리는 중" else "확인 중"
+            })
             sync.note?.let { Text(it, fontSize = 11.sp, color = SosRed) }
         }
     }
